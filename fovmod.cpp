@@ -192,6 +192,21 @@ static DWORD WINAPI Worker(void*) {
     }
 }
 
+// ---------------------------------------------------------------- stutter fix
+// The game polls with Sleep(1) in its render/loader waits but never raises the timer resolution, so each
+// can take up to 15.6 ms. Ask for 0.5 ms, and stop Windows 11 from ignoring that request.
+static void TimerFix() {
+    if (!GetPrivateProfileIntA("Performance", "TimerFix", 1, g_ini)) { Log("Timer fix off"); return; }
+    struct { ULONG Version, ControlMask, StateMask; } st = { 1, 4, 0 }; // IGNORE_TIMER_RESOLUTION = off
+    typedef BOOL (WINAPI* SetInfo_t)(HANDLE, int, void*, DWORD);
+    SetInfo_t setInfo = (SetInfo_t)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation");
+    BOOL ok = setInfo && setInfo(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof st);
+    typedef LONG (NTAPI* SetRes_t)(ULONG, BOOLEAN, ULONG*);
+    SetRes_t setRes = (SetRes_t)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtSetTimerResolution");
+    ULONG cur = 0; LONG r = setRes ? setRes(5000, TRUE, &cur) : -1;
+    Log("Timer fix: status %08lX, resolution %.2f ms, throttling opt-out %s", r, cur / 10000.0, ok ? "ok" : "failed");
+}
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(inst);
@@ -204,6 +219,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void*) {
     s[1] = 0; strcpy_s(g_log, g_ini);
     strcat_s(g_ini, "FOVMod.ini"); strcat_s(g_log, "FOVMod.log");
     DeleteFileA(g_log);
+    TimerFix();
     g_base = (BYTE*)GetModuleHandleA(0);
     LoadIni(); 
     if (g_world > 0) g_worldInt = (LONG)(g_world + 0.5f);
